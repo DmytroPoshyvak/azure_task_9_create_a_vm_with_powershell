@@ -20,7 +20,7 @@ $vmSize = "Standard_B1s"
 $adminUsername = "azureuser"
 
 # Read SSH public key
-$sshKeyPath = "$HOME/.ssh/azure_mate.pub"
+$sshKeyPath = Join-Path $HOME ".ssh/azure_mate.pub"
 
 if (-not (Test-Path $sshKeyPath)) {
     throw "SSH public key not found: $sshKeyPath"
@@ -28,12 +28,14 @@ if (-not (Test-Path $sshKeyPath)) {
 
 $sshKeyPublicKey = (Get-Content -Path $sshKeyPath -Raw).Trim()
 
+# Create Resource Group
 Write-Host "Creating resource group..."
 
 New-AzResourceGroup `
     -Name $resourceGroupName `
     -Location $location
 
+# Create Network Security Group
 Write-Host "Creating Network Security Group..."
 
 $nsgRuleSSH = New-AzNetworkSecurityRuleConfig `
@@ -64,6 +66,7 @@ $nsg = New-AzNetworkSecurityGroup `
     -Location $location `
     -SecurityRules $nsgRuleSSH, $nsgRuleApp
 
+# Create Virtual Network and Subnet
 Write-Host "Creating Virtual Network and Subnet..."
 
 $subnetConfig = New-AzVirtualNetworkSubnetConfig `
@@ -77,9 +80,10 @@ $vnet = New-AzVirtualNetwork `
     -AddressPrefix $vnetAddressPrefix `
     -Subnet $subnetConfig
 
+# Create Public IP
 Write-Host "Creating Public IP..."
 
-$dnsLabel = "task9vm$((Get-Random -Minimum 10000 -Maximum 99999))"
+$dnsLabel = "task9vm$(Get-Random -Minimum 10000 -Maximum 99999)"
 
 $publicIp = New-AzPublicIpAddress `
     -Name $publicIpAddressName `
@@ -88,6 +92,7 @@ $publicIp = New-AzPublicIpAddress `
     -AllocationMethod Static `
     -DomainNameLabel $dnsLabel
 
+# Create SSH Key Resource
 Write-Host "Creating SSH Key Resource..."
 
 New-AzSshKey `
@@ -96,17 +101,8 @@ New-AzSshKey `
     -Name $sshKeyName `
     -PublicKey $sshKeyPublicKey
 
-Write-Host "Creating Network Interface..."
-
-$nic = New-AzNetworkInterface `
-    -Name "$vmName-nic" `
-    -ResourceGroupName $resourceGroupName `
-    -Location $location `
-    -SubnetId $vnet.Subnets[0].Id `
-    -PublicIpAddressId $publicIp.Id `
-    -NetworkSecurityGroupId $nsg.Id
-
-Write-Host "Preparing Virtual Machine configuration..."
+# Prepare VM credentials
+Write-Host "Preparing Virtual Machine credentials..."
 
 $temporaryPassword = ConvertTo-SecureString `
     (New-Guid).Guid `
@@ -118,41 +114,34 @@ $credential = New-Object System.Management.Automation.PSCredential(
     $temporaryPassword
 )
 
-$vmConfig = New-AzVMConfig `
-    -VMName $vmName `
-    -VMSize $vmSize
-
-$vmConfig = Set-AzVMOperatingSystem `
-    -VM $vmConfig `
-    -Linux `
-    -ComputerName $vmName `
-    -Credential $credential `
-    -DisablePasswordAuthentication
-
-$vmConfig = Set-AzVMSourceImage `
-    -VM $vmConfig `
-    -PublisherName "Canonical" `
-    -Offer "0001-com-ubuntu-server-jammy" `
-    -Skus "22_04-lts-gen2" `
-    -Version "latest"
-
-$vmConfig = Add-AzVMNetworkInterface `
-    -VM $vmConfig `
-    -Id $nic.Id
-
+# Create Virtual Machine using Ubuntu2204 alias
 Write-Host "Creating Virtual Machine..."
 
 New-AzVM `
     -ResourceGroupName $resourceGroupName `
     -Location $location `
-    -VM $vmConfig `
+    -Name $vmName `
+    -Credential $credential `
+    -Image "Ubuntu2204" `
+    -Size $vmSize `
+    -VirtualNetworkName $virtualNetworkName `
+    -SubnetName $subnetName `
+    -SecurityGroupName $networkSecurityGroupName `
+    -PublicIpAddressName $publicIpAddressName `
+    -DomainNameLabel $dnsLabel `
     -SshKeyName $sshKeyName
 
+# Verify Virtual Machine
 Write-Host "Verifying Virtual Machine..."
 
 $createdVM = Get-AzVM `
     -ResourceGroupName $resourceGroupName `
     -Name $vmName
+
+$createdVMStatus = Get-AzVM `
+    -ResourceGroupName $resourceGroupName `
+    -Name $vmName `
+    -Status
 
 $createdPublicIp = Get-AzPublicIpAddress `
     -Name $publicIpAddressName `
@@ -163,8 +152,8 @@ Write-Host "VM DEPLOYMENT COMPLETED!"
 Write-Host "VM: $($createdVM.Name)"
 Write-Host "Location: $($createdVM.Location)"
 Write-Host "Size: $($createdVM.HardwareProfile.VmSize)"
+Write-Host "Power State: $($createdVMStatus.Statuses[-1].DisplayStatus)"
 Write-Host "Public IP: $($createdPublicIp.IpAddress)"
 Write-Host "DNS: $($createdPublicIp.DnsSettings.Fqdn)"
 Write-Host ""
-Write-Host "SSH command:"
 Write-Host "ssh -i ~/.ssh/azure_mate $adminUsername@$($createdPublicIp.IpAddress)"
